@@ -1,0 +1,9 @@
+# Artifacts, not sources: this repo is the recipe, the model and engine are fetched.
+models/
+packs/
+engine/
+data/
+logs/
+configs/engine.local.json
+*.gguf
+*.tar.gz
