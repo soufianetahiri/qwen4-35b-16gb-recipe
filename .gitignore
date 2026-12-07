@@ -4,6 +4,8 @@ packs/
 engine/
 data/
 logs/
+.venv/
 configs/engine.local.json
 *.gguf
 *.tar.gz
+conversation-spill/
