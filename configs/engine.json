@@ -22,6 +22,7 @@
     "--conversation-cache-min-free-mib", "1024"
   ],
   "cwd": "<ROOT>\\engine",
+  "tokenizer": "<ROOT>\\packs\\qwen4-35b-a3b-trunk40\\tokenizer",
   "model_name": "qwen4-35b-a3b-unsloth-ud-q4_k_m",
   "log": "<ROOT>\\logs\\engine.log",
   "port": 8092,

@@ -28,7 +28,7 @@ gave 62.2 tok/s and 20% acceptance.
 | tools | same repo, `terminal/tools/`: `qwen4_split_gguf.py`, `iq_pack.py`, `mtp_qwen4_rt.py` |
 | model card notes | https://unsloth.ai/docs/models/qwen4 |
 
-Rough disk: 24.5 GB of shards + 1.9 GB MTP + 21.5 GB trunk view + 0.8 GB pack.
+Rough disk: 35.2 GB of shards (23.7 + 11.5) + 1.9 GB MTP + 21.5 GB trunk view + 0.8 GB pack.
 
 ## Layout this recipe expects
 
@@ -37,7 +37,7 @@ qwen4-strata/
   models/qwen4-35b-a3b-UD-Q4_K_M/*.gguf      the two published shards
   models/qwen4-35b-a3b-UD-Q4_K_M/trunk40.gguf          written by the splitter
   models/qwen4-35b-a3b-UD-Q4_K_M/mtp/rt/               written by mtp_qwen4_rt.py
-  packs/qwen4-35b-a3b-trunk40/                         written by iq_pack.py
+  packs/qwen4-35b-a3b-trunk40/                         written by iq_pack.py (with tokenizer/)
   data/expert-profile-40x256.bin                       neutral profile
   engine/strata.exe + DLLs                             extracted release
   configs/engine.json                                  this repo
@@ -49,14 +49,21 @@ qwen4-strata/
 # 1. fetch the release engine, the two shards and the MTP sidecar
 powershell -File scripts\00-fetch.ps1
 
-# 2. trunk view -> pack -> profile -> MTP runtime
-powershell -File scripts\10-prepare.ps1 -StrataTools C:\src\Strata\terminal\tools
+# 2. the Strata checkout: the preparation tools and the server live there, not in the release archive
+git clone --depth 1 --branch v0.2.26 https://github.com/Niko1221/Strata C:\src\Strata
+python -m pip install -r C:\src\Strata\terminal\requirements.txt
 
-# 3. serve on 127.0.0.1:8092
-powershell -File scripts\20-serve.ps1
+# 3. trunk view -> pack (+ tokenizer) -> profile -> MTP runtime
+powershell -File scripts\10-prepare.ps1 -Strata C:\src\Strata
+
+# 4. serve on 127.0.0.1:8092
+powershell -File scripts\20-serve.ps1 -Strata C:\src\Strata
 ```
 
-`20-serve.ps1 -Detached` waits for `/health` and returns; `99-stop.ps1` stops it.
+Set `STRATA_HOME` to skip `-Strata`. `20-serve.ps1 -Detached` waits for `/health`
+(`-WaitSeconds`, default 600) and returns; `99-stop.ps1` stops it. `00-fetch.ps1` resumes
+interrupted downloads, and falls back to .NET when `curl.exe` cannot verify the TLS chain
+(a corporate proxy).
 
 ## The flags that matter
 

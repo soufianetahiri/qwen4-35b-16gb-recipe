@@ -1,14 +1,16 @@
 # Turn the published GGUF into what the engine reads:
 #   trunk40.gguf  (40 trunk layers, merged tensors split)
-#   packs/...     (iq_pack.py --compat-bf16)
+#   packs/...     (iq_pack.py --compat-bf16; also writes packs/.../tokenizer)
 #   expert-profile-40x256.bin
 #   mtp/rt/       (mtp_qwen4_rt.py: dense.bin + experts.bin)
 #
-# -StrataTools points at the Strata checkout's terminal/tools (the tools ship with the
-# engine's repository, not with the release archive). Clone:
+# -Strata points at the Strata checkout (the tools and the server ship with the engine's
+# repository, not with the release archive). Clone:
 #   git clone --depth 1 --branch v0.2.26 https://github.com/Niko1221/Strata C:\src\Strata
+# -StrataTools (the checkout's terminal\tools) is still accepted.
 param(
-    [Parameter(Mandatory = $true)][string]$StrataTools,
+    [string]$Strata = $env:STRATA_HOME,
+    [string]$StrataTools,
     [string]$Quant = "UD-Q4_K_M",
     [string]$Python = "python"
 )
@@ -19,50 +21,63 @@ $pack = Join-Path $root "packs\qwen4-35b-a3b-trunk40"
 $data = Join-Path $root "data"
 $trunk = Join-Path $models "trunk40.gguf"
 $shard1 = Join-Path $models "Qwen4-35B-A3B-$Quant-00001-of-00002.gguf"
+$shard2 = Join-Path $models "Qwen4-35B-A3B-$Quant-00002-of-00002.gguf"
 $mtp = Join-Path $models "mtp\mtp-Qwen4-35B-A3B-Q8_0.gguf"
 
-foreach ($p in @($shard1, $mtp)) { if (-not (Test-Path $p)) { throw "missing $p - run scripts\00-fetch.ps1" } }
+if (-not $StrataTools) {
+    if (-not $Strata) { throw "pass -Strata <path to the Strata checkout> (or set STRATA_HOME)" }
+    $StrataTools = Join-Path $Strata "terminal\tools"
+}
+foreach ($t in @("qwen4_split_gguf.py", "iq_pack.py", "mtp_qwen4_rt.py")) {
+    if (-not (Test-Path (Join-Path $StrataTools $t))) { throw "missing $t in $StrataTools - is that a Strata v0.2.26 checkout's terminal\tools?" }
+}
+foreach ($p in @($shard1, $shard2, $mtp)) { if (-not (Test-Path $p)) { throw "missing $p - run scripts\00-fetch.ps1" } }
+& $Python -c "import numpy"
+if ($LASTEXITCODE -ne 0) { throw "$Python cannot import numpy - pip install -r <Strata>\terminal\requirements.txt" }
 New-Item -ItemType Directory -Force $data, (Split-Path -Parent $pack) | Out-Null
 
-# 1. 40-layer trunk view (idempotent: skip if it already exists)
+# 1. 40-layer trunk view. Written under a temporary name: an interrupted run must not
+#    leave a half-written trunk40.gguf that the next run would take as finished.
 if (-not (Test-Path $trunk)) {
-    & $Python (Join-Path $StrataTools "qwen4_split_gguf.py") --gguf $shard1 --out $trunk
+    $tmpTrunk = Join-Path $models "trunk40.partial.gguf"
+    & $Python (Join-Path $StrataTools "qwen4_split_gguf.py") --gguf $shard1 --out $tmpTrunk
     if ($LASTEXITCODE -ne 0) { throw "qwen4_split_gguf failed" }
+    Move-Item -Force $tmpTrunk $trunk
 }
 
-# 2. pack (native experts, compat-bf16 for the small projections)
+# 2. pack (native experts, compat-bf16 for the small projections); index.txt is written last
 if (-not (Test-Path (Join-Path $pack "index.txt"))) {
     & $Python (Join-Path $StrataTools "iq_pack.py") --gguf $trunk --out $pack --compat-bf16
     if ($LASTEXITCODE -ne 0) { throw "iq_pack failed" }
 }
+if (-not (Test-Path (Join-Path $pack "tokenizer\vocab.json"))) { throw "iq_pack wrote no tokenizer in $pack\tokenizer" }
 
-# 3. neutral 40x256 expert profile (make_profile.py upstream hard-codes 48x512)
-$profile = Join-Path $data "expert-profile-40x256.bin"
-if (-not (Test-Path $profile)) {
-    & $Python (Join-Path $StrataTools "make_profile.py") --no-base --n-layer 40 --n-expert 256 --out $profile 2>$null
-    if ($LASTEXITCODE -ne 0) {
-        # older make_profile has no --n-layer: write the STRP v1 ranking directly
+# 3. neutral 40x256 expert profile (STRP v1)
+$profilePath = Join-Path $data "expert-profile-40x256.bin"
+if (-not (Test-Path $profilePath)) {
+    $writer = Join-Path $StrataTools "qwen4_neutral_profile.py"
+    if (-not (Test-Path $writer)) {
+        # checkout without the tool: same bytes, written here
         $py = @'
 import struct
-MAGIC, VERSION = b"STRP", 1
+import sys
 L, E = 40, 256
 ranked = [(l, e) for e in range(E) for l in range(L)]
 table = [[-1] * E for _ in range(L)]
 for slot, (l, e) in enumerate(ranked):
     table[l][e] = slot
-import sys
 with open(sys.argv[1], "wb") as f:
-    f.write(MAGIC + struct.pack("<5I", VERSION, L, E, len(ranked), len(ranked)))
+    f.write(b"STRP" + struct.pack("<5I", 1, L, E, len(ranked), len(ranked)))
     for l, e in ranked:
         f.write(struct.pack("<HH", l, e))
     for l in range(L):
         f.write(struct.pack("<%di" % E, *table[l]))
 '@
-        $tmp = Join-Path $env:TEMP "write_profile_40x256.py"
-        [IO.File]::WriteAllText($tmp, $py, (New-Object Text.UTF8Encoding($false)))
-        & $Python $tmp $profile
-        if ($LASTEXITCODE -ne 0) { throw "profile write failed" }
+        $writer = Join-Path $env:TEMP "write_profile_40x256.py"
+        [IO.File]::WriteAllText($writer, $py, (New-Object Text.UTF8Encoding($false)))
     }
+    & $Python $writer $profilePath
+    if ($LASTEXITCODE -ne 0) { throw "profile write failed" }
 }
 
 # 4. MTP runtime (dense.bin + experts.bin) from the Q8_0 sidecar
@@ -72,4 +87,4 @@ if (-not (Test-Path (Join-Path $rt "experts.bin"))) {
     if ($LASTEXITCODE -ne 0) { throw "mtp_qwen4_rt failed" }
 }
 
-"ready. next: scripts\20-serve.ps1"
+"ready. next: scripts\20-serve.ps1 -Strata <path to the Strata checkout>"
