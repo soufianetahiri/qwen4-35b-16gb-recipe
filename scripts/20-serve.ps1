@@ -8,10 +8,15 @@ param(
     [switch]$Detached,
     [int]$Port = 0,
     [int]$WaitSeconds = 600,
-    [string]$Python = "python"
+    [string]$Python
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
+if (-not $Python) {
+    # the recipe's own environment when there is one (see the README), else the python on PATH
+    $venvPython = Join-Path $root ".venv\Scripts\python.exe"
+    if (Test-Path $venvPython) { $Python = $venvPython } else { $Python = "python" }
+}
 $template = Join-Path $root "configs\engine.json"
 $config = Join-Path $root "configs\engine.local.json"
 New-Item -ItemType Directory -Force (Join-Path $root "logs") | Out-Null
@@ -32,6 +37,8 @@ foreach ($a in @("--pack", "--native", "--native-dense-gguf", "--ple-gguf", "--e
     $i = [array]::IndexOf($cfg.args, $a)
     if ($i -ge 0 -and -not (Test-Path $cfg.args[$i + 1])) { throw "missing $a target: $($cfg.args[$i + 1]) - run scripts\00-fetch.ps1, then scripts\10-prepare.ps1" }
 }
+$packDir = $cfg.args[[array]::IndexOf($cfg.args, "--pack") + 1]
+if (-not (Test-Path (Join-Path $packDir "native_experts.txt"))) { throw "the pack in $packDir is not finished (no native_experts.txt) - run scripts\10-prepare.ps1" }
 if (-not (Test-Path (Join-Path $cfg.tokenizer "vocab.json"))) { throw "missing tokenizer: $($cfg.tokenizer) - run scripts\10-prepare.ps1" }
 
 $serveArgs = @("-m", "serve.server", "--engine", "strata", "--config", $config, "--host", $cfg.host, "--port", "$Port")

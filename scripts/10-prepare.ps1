@@ -8,14 +8,20 @@
 # repository, not with the release archive). Clone:
 #   git clone --depth 1 --branch v0.2.26 https://github.com/Niko1221/Strata C:\src\Strata
 # -StrataTools (the checkout's terminal\tools) is still accepted.
+# -Python defaults to the recipe's .venv\Scripts\python.exe when it exists.
 param(
     [string]$Strata = $env:STRATA_HOME,
     [string]$StrataTools,
     [string]$Quant = "UD-Q4_K_M",
-    [string]$Python = "python"
+    [string]$Python
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
+if (-not $Python) {
+    # the recipe's own environment when there is one (see the README), else the python on PATH
+    $venvPython = Join-Path $root ".venv\Scripts\python.exe"
+    if (Test-Path $venvPython) { $Python = $venvPython } else { $Python = "python" }
+}
 $models = Join-Path $root "models\qwen4-35b-a3b-$Quant"
 $pack = Join-Path $root "packs\qwen4-35b-a3b-trunk40"
 $data = Join-Path $root "data"
@@ -32,8 +38,10 @@ foreach ($t in @("qwen4_split_gguf.py", "iq_pack.py", "mtp_qwen4_rt.py")) {
     if (-not (Test-Path (Join-Path $StrataTools $t))) { throw "missing $t in $StrataTools - is that a Strata v0.2.26 checkout's terminal\tools?" }
 }
 foreach ($p in @($shard1, $shard2, $mtp)) { if (-not (Test-Path $p)) { throw "missing $p - run scripts\00-fetch.ps1" } }
-& $Python -c "import numpy"
-if ($LASTEXITCODE -ne 0) { throw "$Python cannot import numpy - pip install -r <Strata>\terminal\requirements.txt" }
+& $Python -c "import numpy, regex, jinja2"
+if ($LASTEXITCODE -ne 0) {
+    throw "$Python is missing packages the Strata tools need. In $root run: python -m venv .venv ; .venv\Scripts\python -m pip install -r <Strata>\terminal\requirements.txt"
+}
 New-Item -ItemType Directory -Force $data, (Split-Path -Parent $pack) | Out-Null
 
 # 1. 40-layer trunk view. Written under a temporary name: an interrupted run must not
@@ -45,12 +53,19 @@ if (-not (Test-Path $trunk)) {
     Move-Item -Force $tmpTrunk $trunk
 }
 
-# 2. pack (native experts, compat-bf16 for the small projections); index.txt is written last
-if (-not (Test-Path (Join-Path $pack "index.txt"))) {
+# 2. pack (native experts, compat-bf16 for the small projections). native_experts.txt is
+#    iq_pack's completion marker (written last, after index.txt and the tokenizer): without
+#    it the engine takes the folder for a Q2_0 pack and refuses to start.
+if (-not (Test-Path (Join-Path $pack "native_experts.txt"))) {
     & $Python (Join-Path $StrataTools "iq_pack.py") --gguf $trunk --out $pack --compat-bf16
     if ($LASTEXITCODE -ne 0) { throw "iq_pack failed" }
 }
-if (-not (Test-Path (Join-Path $pack "tokenizer\vocab.json"))) { throw "iq_pack wrote no tokenizer in $pack\tokenizer" }
+# a pack from an older iq_pack may have no tokenizer: export it on its own
+if (-not (Test-Path (Join-Path $pack "tokenizer\vocab.json"))) {
+    & $Python (Join-Path $StrataTools "strata_tokenizer.py") --gguf $trunk --out $pack
+    if ($LASTEXITCODE -ne 0) { throw "strata_tokenizer failed" }
+}
+if (-not (Test-Path (Join-Path $pack "tokenizer\vocab.json"))) { throw "no tokenizer was written in $pack\tokenizer" }
 
 # 3. neutral 40x256 expert profile (STRP v1)
 $profilePath = Join-Path $data "expert-profile-40x256.bin"

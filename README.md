@@ -51,7 +51,8 @@ powershell -File scripts\00-fetch.ps1
 
 # 2. the Strata checkout: the preparation tools and the server live there, not in the release archive
 git clone --depth 1 --branch v0.2.26 https://github.com/Niko1221/Strata C:\src\Strata
-python -m pip install -r C:\src\Strata\terminal\requirements.txt
+python -m venv .venv
+.venv\Scripts\python -m pip install -r C:\src\Strata\terminal\requirements.txt
 
 # 3. trunk view -> pack (+ tokenizer) -> profile -> MTP runtime
 powershell -File scripts\10-prepare.ps1 -Strata C:\src\Strata
@@ -60,7 +61,8 @@ powershell -File scripts\10-prepare.ps1 -Strata C:\src\Strata
 powershell -File scripts\20-serve.ps1 -Strata C:\src\Strata
 ```
 
-Set `STRATA_HOME` to skip `-Strata`. `20-serve.ps1 -Detached` waits for `/health`
+Set `STRATA_HOME` to skip `-Strata`. The scripts use `.venv\Scripts\python.exe` when it exists
+(`-Python` overrides): the tools need `numpy`, `regex` and `jinja2`, pinned in Strata's requirements. `20-serve.ps1 -Detached` waits for `/health`
 (`-WaitSeconds`, default 600) and returns; `99-stop.ps1` stops it. `00-fetch.ps1` resumes
 interrupted downloads, and falls back to .NET when `curl.exe` cannot verify the TLS chain
 (a corporate proxy).

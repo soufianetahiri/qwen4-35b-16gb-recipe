@@ -31,7 +31,12 @@ function Get-FileNet($url, $part) {
     $req.UserAgent = "curl/8"
     $req.ReadWriteTimeout = 120000
     if ($have -gt 0) { $req.AddRange($have) }
-    $resp = $req.GetResponse()
+    try { $resp = $req.GetResponse() }
+    catch [Net.WebException] {
+        # 416 on a resume: the .part already holds the whole file
+        if ($have -gt 0 -and $_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 416) { return }
+        throw
+    }
     try {
         $append = ($have -gt 0 -and [int]$resp.StatusCode -eq 206)
         if (-not $append) { $have = 0L }
@@ -68,11 +73,31 @@ function Get-File($url, $out) {
     $rc = $LASTEXITCODE
     if ($rc -in 35, 60, 77) {
         "  curl could not verify the TLS chain (exit $rc); retrying through .NET"
-        Get-FileNet $url $part
+        # a long transfer can drop mid-stream: resume from the .part, give up only when
+        # several attempts in a row add nothing
+        $stalled = 0
+        while ($true) {
+            $before = 0L
+            if (Test-Path $part) { $before = (Get-Item $part).Length }
+            try { Get-FileNet $url $part; break }
+            catch {
+                $after = 0L
+                if (Test-Path $part) { $after = (Get-Item $part).Length }
+                if ($after -gt $before) { $stalled = 0 } else { $stalled++ }
+                if ($stalled -ge 5) { throw }
+                Write-Host ""
+                "  connection lost at $([int]($after / 1MB)) MiB ($($_.Exception.Message)); resuming"
+                Start-Sleep -Seconds 5
+            }
+        }
     } elseif ($rc -ne 0) {
         throw "download failed (curl exit $rc): $url"
     }
-    Move-Item -Force $part $out
+    # a scanner may hold a freshly written file for a moment
+    for ($i = 0; ; $i++) {
+        try { Move-Item -Force $part $out; break }
+        catch { if ($i -ge 30) { throw }; Start-Sleep -Seconds 10 }
+    }
 }
 
 # 1. engine (extract into engine/)
