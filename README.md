@@ -203,12 +203,12 @@ An agent runtime logging every call gives a bigger sample than seven requests:
 1,600+ calls on this engine in a day, split by role. Each call is a real agent turn at
 48–52k prompt tokens, 76–88% draft acceptance.
 
-| role | calls | median decode | p90 | max | avg prompt |
-| --- | --- | --- | --- | --- | --- |
-| worker (tool loops) | 1,023 | 143.6 tok/s | | 229.5 | 51,910 |
-| planner (plans + tool calls) | 559 | 139.0 tok/s | | 238.9 | 48,151 |
-| main agent (chat) | 8 | 116.7 tok/s | | 140.3 | 26,102 |
-| goals / compactor | 10 | 122–131 tok/s | | 146.0 | 1.6–4.7k |
+| role | calls | median decode | max | avg prompt |
+| --- | --- | --- | --- | --- |
+| worker (tool loops) | 1,023 | 143.6 tok/s | 229.5 | 51,910 |
+| planner (plans + tool calls) | 559 | 139.0 tok/s | 238.9 | 48,151 |
+| main agent (chat) | 8 | 116.7 tok/s | 140.3 | 26,102 |
+| goals / compactor | 10 | 122–131 tok/s | 146.0 | 1.6–4.7k |
 
 Across all 2,547 calls recorded in a day: **p10 119.5, median 144.7, p90 184.2,
 max 238.9 tok/s**.
