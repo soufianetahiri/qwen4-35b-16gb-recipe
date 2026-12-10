@@ -197,9 +197,9 @@ A live agent run on this engine (task text, tool JSON, 41–45k prompts, 96–34
 continuations, 97–100% prefix reuse) measured **115, 141, 165, 172, 178, 179, 196
 tok/s, median 172**, at 86–90% expert hit and 76–88% acceptance.
 
-### The same thing as ARTEX records it
+### The same thing from an agent's call log
 
-An agent stack (ARTEX) logging every call gives a bigger sample than seven requests:
+An agent runtime logging every call gives a bigger sample than seven requests:
 1,600+ calls on this engine in a day, split by role. Each call is a real agent turn at
 48–52k prompt tokens, 76–88% draft acceptance.
 
