@@ -52,6 +52,7 @@ qwen4-strata/
   engine/strata.exe + DLLs                             extracted release, or the source build
   configs/engine.json                                  this repo (MTP)
   configs/engine-dflash2.json                          this repo (DFlash2)
+  scripts/bench.py                                     the measurement this README quotes
 ```
 
 ## Run
@@ -154,6 +155,86 @@ demonstrated: `ADAPT_FETCH` (adaptive expert residency, on for ≤16 GiB) is not
 bit-exact, and three identical greedy requests already differ **on the MTP arm**
 (786/803/817 chars). That is the offload, not the drafter. For a drafter comparison
 use `--spec-follow` (fixed continuation) instead of text equality.
+
+## Measuring
+
+`scripts/bench.py` is the measurement this README quotes. Run it with the engine idle
+(no agent, no other client), one engine on the GPU:
+
+```powershell
+python scripts\bench.py --label DFlash2                    # 3 depths, 512-token answers
+python scripts\bench.py --depths 0,43000 --max-tokens 300  # match an agent's shape
+```
+
+The protocol matters more than the tool:
+
+- **512-token answers** (or the length you actually use). Acceptance and decode settle
+  after the first windows; a 60-token reply is mostly start-up.
+- **Non-thinking** (`reasoning_effort: none`) and the recipe's sampling row
+  (temperature 0.7) — thinking changes the token mix, not the engine.
+- **A unique prompt per run** (the script salts the text). Otherwise the conversation
+  cache serves the prefix and `prefill` reads tens of tok/s, which is a cache hit, not
+  prefill.
+- **The engine idle.** A running agent shares the expert cache and the GPU: its requests
+  and yours interleave.
+- **Report the total prompt** (`prompt_n + cache_n`), the acceptance (`draft_n_accepted /
+  draft_n`) and the expert-cache hit rate, not just tok/s. Two runs at the same depth can
+  differ by 15% with none of these changing.
+
+### What the same engine measures under different conditions
+
+RTX 5060 Ti 16 GB, DFlash2 arm, ~43k prompt tokens:
+
+| condition | decode | expert hit | acceptance |
+| --- | --- | --- | --- |
+| cold prompt, 300-token answer | 111–119 tok/s | 93–97% | 72–83% |
+| the same prompt again (100% cache reuse) | 109 tok/s | 94% | 72% |
+| five-turn conversation, 43k, 256-token answers | 98–113 tok/s | 93–97% | 58–76% |
+| 43k, answers of 96 / 128 / 300 / 512 tokens | 112 / 135 / 151 / 130 tok/s | — | 72–83% |
+| cold prompt at 59k, 512-token answer | 102–109 tok/s | 92–94% | 69–72% |
+
+A live agent run on this engine (task text, tool JSON, 41–45k prompts, 96–342-token
+continuations, 97–100% prefix reuse) measured **115, 141, 165, 172, 178, 179, 196
+tok/s, median 172**, at 86–90% expert hit and 76–88% acceptance.
+
+### The same thing as ARTEX records it
+
+An agent stack (ARTEX) logging every call gives a bigger sample than seven requests:
+1,600+ calls on this engine in a day, split by role. Each call is a real agent turn at
+48–52k prompt tokens, 76–88% draft acceptance.
+
+| role | calls | median decode | p90 | max | avg prompt |
+| --- | --- | --- | --- | --- | --- |
+| worker (tool loops) | 1,023 | 143.6 tok/s | | 229.5 | 51,910 |
+| planner (plans + tool calls) | 559 | 139.0 tok/s | | 238.9 | 48,151 |
+| main agent (chat) | 8 | 116.7 tok/s | | 140.3 | 26,102 |
+| goals / compactor | 10 | 122–131 tok/s | | 146.0 | 1.6–4.7k |
+
+Across all 2,547 calls recorded in a day: **p10 119.5, median 144.7, p90 184.2,
+max 238.9 tok/s**.
+
+That median sits inside the benchmark range for the same shape (118–151 at 43k), so the
+two agree once the conditions are matched. The "much faster than the benchmark"
+impression comes from the peaks: a single agent turn can report 196–239 tok/s when the
+draft window accepts 8/8 several times in a row, while a benchmark is a median at a
+fixed depth. Use the distribution, not one number.
+
+### Why the live number is higher than the benchmark
+
+Not a different engine and not the drafter (DFlash2, `spec 8`, in every case):
+
+1. **Acceptance.** `tok/s ≈ accepted tokens per window × windows/s`. Agent text (tool
+   calls, structured reasoning) accepts 76–88% where benchmark prose accepts 70–78%;
+   at ~7 tokens/step against ~6, that is 15–20%.
+2. **Depth.** The live run sits at ~43k, not the 62k/85k rows: 118 vs 108 tok/s in the
+   probes above.
+3. **Shape.** Each live request is a short continuation (96–342 tokens) on a parked
+   conversation, so it never pays the cold 512-token tail; wall time per call is 1.3–1.7 s.
+4. **Noise.** Identical probes ranged 112 → 151 tok/s with no configuration change. A
+   single UI badge is a peak; a benchmark is a median.
+
+The fair comparison is the same shape: at 43k with 300-token answers this machine
+measures 118–151 tok/s, so the live median of 172 is 15–30% above it, not 2×.
 
 ## Gotchas worth knowing
 
