@@ -8,7 +8,10 @@ param(
     [switch]$Detached,
     [int]$Port = 0,
     [int]$WaitSeconds = 600,
-    [string]$Python
+    [string]$Python,
+    # mtp (default, release engine) or dflash2 (faster, needs the source engine + the pack)
+    [ValidateSet("mtp", "dflash2")]
+    [string]$Drafter = "mtp"
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -17,8 +20,8 @@ if (-not $Python) {
     $venvPython = Join-Path $root ".venv\Scripts\python.exe"
     if (Test-Path $venvPython) { $Python = $venvPython } else { $Python = "python" }
 }
-$template = Join-Path $root "configs\engine.json"
-$config = Join-Path $root "configs\engine.local.json"
+$template = if ($Drafter -eq "dflash2") { Join-Path $root "configs\engine-dflash2.json" } else { Join-Path $root "configs\engine.json" }
+$config = if ($Drafter -eq "dflash2") { Join-Path $root "configs\engine-dflash2.local.json" } else { Join-Path $root "configs\engine.local.json" }
 New-Item -ItemType Directory -Force (Join-Path $root "logs") | Out-Null
 
 if (-not $Strata) { throw "pass -Strata <path to the Strata checkout> (or set STRATA_HOME)" }
@@ -33,9 +36,19 @@ $cfg = $json | ConvertFrom-Json
 if ($Port -le 0) { $Port = [int]$cfg.port }
 
 if (-not (Test-Path $cfg.exe)) { throw "missing engine: $($cfg.exe) - run scripts\00-fetch.ps1" }
-foreach ($a in @("--pack", "--native", "--native-dense-gguf", "--ple-gguf", "--expert-profile", "--mtp")) {
+$required = @("--pack", "--native", "--native-dense-gguf", "--ple-gguf", "--expert-profile")
+if ($Drafter -eq "mtp") { $required += "--mtp" }
+foreach ($a in $required) {
     $i = [array]::IndexOf($cfg.args, $a)
     if ($i -ge 0 -and -not (Test-Path $cfg.args[$i + 1])) { throw "missing $a target: $($cfg.args[$i + 1]) - run scripts\00-fetch.ps1, then scripts\10-prepare.ps1" }
+}
+if ($Drafter -eq "dflash2") {
+    $pack = $cfg.dflash2.pack
+    if (-not $pack -or -not (Test-Path $pack)) { throw "missing DFlash2 pack: $pack - run scripts\05-fetch-dflash2.ps1 -Strata $Strata" }
+    # The released engine validates the pack against the Flash-Next draft geometry and
+    # refuses this one; a source build advertises --draft-tap.
+    $help = & $cfg.exe --help 2>&1 | Out-String
+    if ($help -notmatch "--draft-tap") { throw "this engine has no Qwen4 DFlash2 support (no --draft-tap in --help): run scripts\15-build-engine-dflash2.ps1 -Strata $Strata, then retry" }
 }
 $packDir = $cfg.args[[array]::IndexOf($cfg.args, "--pack") + 1]
 if (-not (Test-Path (Join-Path $packDir "native_experts.txt"))) { throw "the pack in $packDir is not finished (no native_experts.txt) - run scripts\10-prepare.ps1" }
@@ -55,7 +68,7 @@ if ($Detached) {
         if ($proc.HasExited) { throw "the server exited (code $($proc.ExitCode)); see $out.err" }
         try {
             $h = Invoke-RestMethod -Uri "http://$($cfg.host):$Port/health" -TimeoutSec 3
-            if ($h.loaded) { "ready: $($h.model) on $($cfg.host):$Port (context $($h.max_context))"; return }
+            if ($h.loaded) { "ready: $($h.model) on $($cfg.host):$Port (context $($h.max_context), drafter $Drafter)"; return }
         } catch { }
     }
     throw "engine did not answer /health within $WaitSeconds s (still running, pid $($proc.Id)); see $out"

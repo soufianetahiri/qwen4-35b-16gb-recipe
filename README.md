@@ -1,8 +1,10 @@
-# Qwen4-35B-A3B on one 16 GB card — Strata 0.2.26 (`q4_lite`) + MTP
+# Qwen4-35B-A3B on one 16 GB card — Strata `q4_lite` + MTP or DFlash2
 
 A working recipe for `unsloth/Qwen4-35B-A3B-GGUF` UD-Q4_K_M on a single 16 GB NVIDIA
-card: the 40-layer trunk view, the `--compat-bf16` pack, the Q8_0 MTP drafter, and the
-flags that measured best here.
+card: the 40-layer trunk view, the `--compat-bf16` pack, and the flags that measured
+best here. Two drafters work: the shipped **MTP** layer (default, one release
+archive) and the **RadixArk Qwen4 DFlash2** drafter (opt-in, needs a source build,
++9% decode and ~630 MiB less VRAM in the A/B below).
 
 Measured on an RTX 5060 Ti 16 GB / 63.7 GB RAM / Windows, CUDA 13.4:
 
@@ -27,6 +29,8 @@ gave 62.2 tok/s and 20% acceptance.
 | engine | https://github.com/Niko1221/Strata/releases/tag/v0.2.26 — `strata-q4-lite-0.1.74-windows-x86_64-cuda-cuda13.tar.gz` |
 | tools | same repo, `terminal/tools/`: `qwen4_split_gguf.py`, `iq_pack.py`, `mtp_qwen4_rt.py` |
 | model card notes | https://unsloth.ai/docs/models/qwen4 |
+| DFlash2 drafter (opt-in) | https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2 — 790 MB safetensors + config.json |
+| DFlash2 engine | a **source build** of Strata (engine 0.1.78+) with `-DSTRATA_GEOMETRY=q4_lite`; see `scripts\15-build-engine-dflash2.ps1` |
 
 Rough disk: 35.2 GB of shards (23.7 + 11.5) + 1.9 GB MTP + 21.5 GB trunk view + 0.8 GB pack.
 
@@ -39,8 +43,10 @@ qwen4-strata/
   models/qwen4-35b-a3b-UD-Q4_K_M/mtp/rt/               written by mtp_qwen4_rt.py
   packs/qwen4-35b-a3b-trunk40/                         written by iq_pack.py (with tokenizer/)
   data/expert-profile-40x256.bin                       neutral profile
-  engine/strata.exe + DLLs                             extracted release
-  configs/engine.json                                  this repo
+  models/dflash2-qwen4/qwen4-dflash2.q4_0.pack         written by 05-fetch-dflash2.ps1
+  engine/strata.exe + DLLs                             extracted release, or the source build
+  configs/engine.json                                  this repo (MTP)
+  configs/engine-dflash2.json                          this repo (DFlash2)
 ```
 
 ## Run
@@ -59,6 +65,19 @@ powershell -File scripts\10-prepare.ps1 -Strata C:\src\Strata
 
 # 4. serve on 127.0.0.1:8092
 powershell -File scripts\20-serve.ps1 -Strata C:\src\Strata
+```
+
+Optional, the DFlash2 drafter (same layout, same pack, no `--mtp`):
+
+```powershell
+# 5. pack the Qwen4 DFlash2 drafter (downloads 790 MB once)
+powershell -File scripts\05-fetch-dflash2.ps1 -Strata C:\src\Strata
+
+# 6. replace the release engine with a DFlash2-capable source build (q4_lite geometry)
+powershell -File scripts\15-build-engine-dflash2.ps1 -Strata C:\src\Strata
+
+# 7. serve with the drafter on
+powershell -File scripts\20-serve.ps1 -Strata C:\src\Strata -Drafter dflash2
 ```
 
 Set `STRATA_HOME` to skip `-Strata`. The scripts use `.venv\Scripts\python.exe` when it exists
@@ -85,6 +104,47 @@ interrupted downloads, and falls back to .NET when `curl.exe` cannot verify the 
 Sampling for the non-thinking mode this arm runs in (the model card's row):
 temperature 0.7, top_p 0.80, top_k 20, min_p 0, presence_penalty 1.5.
 
+## DFlash2 drafter (opt-in, faster)
+
+`RadixArk/Qwen4-35B-A3B-Dflash2` is a 395 M-parameter draft model trained for this
+base. It runs with the same weights, pack and context as the MTP arm; only the
+drafter changes, and `--mtp` is removed (one drafter per run).
+
+Same prompt, 300 output tokens, temperature 0.7, same binary:
+
+| arm | decode | drafts accepted | drafter VRAM |
+| --- | --- | --- | --- |
+| MTP (`--spec 4`) | 106.3 tok/s | 130/172 (75.6%) | 1082 MiB |
+| **DFlash2 (`--spec 8`)** | **116.3 tok/s** | 126/160 (78.8%) | **449 MiB** |
+
++9.4% decode and ~630 MiB of VRAM freed (the freed memory goes to the expert cache).
+
+Requirements, in order:
+
+1. **A source build.** The 0.1.74 release checks every DFlash2 pack against the
+   Flash-Next draft geometry (hidden 2560, 32 heads, kv 8) and refuses this one
+   (`dflash2: the pack's shape is not the Flash-Next drafter this engine was written
+   for`). Current source reads the geometry from the pack and accepts 2048/6144/16/2,
+   taps 19/23/27/31/35. `scripts\15-build-engine-dflash2.ps1` builds it with
+   `-DSTRATA_GEOMETRY=q4_lite -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_NO_KV_FP8=ON`
+   and installs it as `engine\strata.exe` (the old binary is kept beside it).
+2. **The pack**, from the checkpoint with Strata's own packer:
+   `python <Strata>\terminal\tools\dflash2_pack.py model.safetensors config.json
+   qwen4-dflash2.q4_0.pack --q4_0 --q4_0-selector` → 222.7 MB. The script does this.
+3. **A config that names the pack.** `configs/engine-dflash2.json` has
+   `"drafting": "dflash2"` and `"dflash2": {"pack": …, "family": "qwen4",
+   "tap": "block-input"}`. Naming the pack bypasses the Qwen3.8-only family gate; the
+   serve layer then emits `--draft dflash2 --draft-model … --draft-fallback none
+   --draft-tap block-input`.
+
+**Does it change answers?** Not by design: the target picks every token and a draft is
+kept only when it equals that pick — the drafter decides how many tokens a step
+yields, not the distribution. On a 16 GiB card bit-identical greedy text cannot be
+demonstrated: `ADAPT_FETCH` (adaptive expert residency, on for ≤16 GiB) is not
+bit-exact, and three identical greedy requests already differ **on the MTP arm**
+(786/803/817 chars). That is the offload, not the drafter. For a drafter comparison
+use `--spec-follow` (fixed continuation) instead of text equality.
+
 ## Gotchas worth knowing
 
 - **The published GGUF is 41 blocks** (40 trunk + an in-file MTP block) with llama.cpp's
@@ -98,6 +158,13 @@ temperature 0.7, top_p 0.80, top_k 20, min_p 0, presence_penalty 1.5.
   drops ~93% → ~90%). That is the trade for the ~64% decode gain.
 - **Depth is nearly free** with `k8v4` + `--kv-resident`: 102 → 97 tok/s between 512 and
   83k prompt tokens.
+- **The released engine cannot run the Qwen4 DFlash2 pack.** Its geometry check is
+  Flash-Next-only; use the source build from step 6. The tap support (`--draft-tap
+  block-input`) is already in current source, so no patches are needed.
+- **`ADAPT_FETCH` makes text run-to-run non-deterministic on ≤16 GiB cards**, with any
+  drafter. The engine says so at start; `STRATA_ADAPT_FETCH=0` is the documented way
+  off (it did not take effect via the config `env` block on 0.1.78; set it in the
+  process environment if a reproducible greedy output is required).
 
 ## Licence
 

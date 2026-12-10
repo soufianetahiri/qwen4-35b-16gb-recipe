@@ -1,0 +1,40 @@
+{
+  "exe": "<ROOT>\\engine\\strata.exe",
+  "args": [
+    "--pack", "<ROOT>\\packs\\qwen4-35b-a3b-trunk40",
+    "--native", "<ROOT>\\models\\qwen4-35b-a3b-UD-Q4_K_M\\trunk40.gguf",
+    "--native-dense-gguf", "<ROOT>\\models\\qwen4-35b-a3b-UD-Q4_K_M\\trunk40.gguf",
+    "--ple-gguf", "<ROOT>\\models\\qwen4-35b-a3b-UD-Q4_K_M\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+    "--expert-profile", "<ROOT>\\data\\expert-profile-40x256.bin",
+    "--expert-cache", "3500",
+    "--expert-cache-per-layer",
+    "--prefill", "16384",
+    "--kv", "k8v4",
+    "--kv-resident", "20480",
+    "--spec", "6",
+    "--max-context", "131072",
+    "--vram-reserve-mib", "512",
+    "--conversation-cache-mib", "3072",
+    "--conversation-cache-slots", "2",
+    "--prompt-cache", "16",
+    "--conversation-cache-min-free-mib", "1024"
+  ],
+  "cwd": "<ROOT>\\engine",
+  "tokenizer": "<ROOT>\\packs\\qwen4-35b-a3b-trunk40\\tokenizer",
+  "model_name": "qwen4-35b-a3b-unsloth-ud-q4_k_m",
+  "log": "<ROOT>\\logs\\engine.log",
+  "port": 8092,
+  "gpu": 0,
+  "host": "127.0.0.1",
+  "allowed_hosts": ["host.docker.internal"],
+  "sampling": { "temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0, "presence_penalty": 1.5 },
+  "reasoning_effort": "low",
+  "reasoning_budget_tokens": 8192,
+  "drafting": "dflash2",
+  "dflash2": {
+    "pack": "<ROOT>\\models\\dflash2-qwen4\\qwen4-dflash2.q4_0.pack",
+    "family": "qwen4",
+    "tap": "block-input"
+  },
+  "notes": "Qwen4-35B-A3B UD-Q4_K_M with the RadixArk/Qwen4-35B-A3B-Dflash2 drafter (pack from scripts/05-fetch-dflash2.ps1). No --mtp: one drafter per run; the serve layer adds --draft dflash2 --draft-model <pack> --draft-fallback none --draft-tap block-input. Needs a DFlash2-capable engine, i.e. a source build (engine 0.1.78, q4_lite geometry) - the 0.1.74 release refuses the pack's geometry. Placeholders <ROOT> are replaced by 20-serve.ps1."
+}
