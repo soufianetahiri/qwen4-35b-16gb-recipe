@@ -3,22 +3,27 @@
 A working recipe for `unsloth/Qwen4-35B-A3B-GGUF` UD-Q4_K_M on a single 16 GB NVIDIA
 card: the 40-layer trunk view, the `--compat-bf16` pack, and the flags that measured
 best here. Two drafters work: the shipped **MTP** layer (default, one release
-archive) and the **RadixArk Qwen4 DFlash2** drafter (opt-in, needs a source build,
-+9% decode and ~630 MiB less VRAM in the A/B below).
+archive) and the **RadixArk Qwen4 DFlash2** drafter (opt-in, needs a source build, up to
++15% decode at depth and ~630 MiB less VRAM in the A/B below).
 
-Measured on an RTX 5060 Ti 16 GB / 63.7 GB RAM / Windows, CUDA 13.4:
+Measured on an RTX 5060 Ti 16 GB / 63.7 GB RAM / Windows, CUDA 13.4, with this
+recipe's benchmark: 512-token answers, non-thinking, temperature 0.7, unique prompts
+so the conversation cache serves nothing.
 
-| test | result |
-| --- | --- |
-| decode, 512-token answer, short prompt | **102.2 tok/s** |
-| decode at 60k prompt depth | 87.5 tok/s |
-| decode at 83k prompt depth | 96.9 tok/s |
-| prefill | ~2,400–2,600 tok/s |
-| draft acceptance | **70%** (248/356) |
-| context | 131,072 |
+| test | MTP (release engine 0.1.74) | DFlash2 (source 0.1.78) |
+| --- | --- | --- |
+| decode, short prompt | 117.7 tok/s | 117.1 tok/s |
+| decode at ~62k prompt | 103.8 tok/s | **108.1 tok/s** (+4.1%) |
+| decode at ~85k prompt | 99.5 tok/s | **114.2 tok/s** (+14.8%) |
+| prefill | 2,615–2,693 tok/s | 3,148–3,243 tok/s |
+| draft acceptance | 65–69% | 74–77% |
+| drafter VRAM | 1,082 MiB | 449 MiB |
+| context | 131,072 | 131,072 |
 
-For comparison, the same weights on the older self-built engine (0.1.73, no drafter)
-gave 62.2 tok/s and 20% acceptance.
+The two drafters are level on a short prompt; the deeper the context, the wider
+DFlash2's lead, because its acceptance falls less as the prompt grows. For comparison,
+the same weights on the older self-built engine (0.1.73, no drafter) gave 62.2 tok/s
+and 20% acceptance.
 
 ## What you need
 
@@ -110,14 +115,19 @@ temperature 0.7, top_p 0.80, top_k 20, min_p 0, presence_penalty 1.5.
 base. It runs with the same weights, pack and context as the MTP arm; only the
 drafter changes, and `--mtp` is removed (one drafter per run).
 
-Same prompt, 300 output tokens, temperature 0.7, same binary:
+Same benchmark as the table at the top (512-token answers, unique prompts, temperature
+0.7), MTP and DFlash2 on the same machine:
 
-| arm | decode | drafts accepted | drafter VRAM |
-| --- | --- | --- | --- |
-| MTP (`--spec 4`) | 106.3 tok/s | 130/172 (75.6%) | 1082 MiB |
-| **DFlash2 (`--spec 8`)** | **116.3 tok/s** | 126/160 (78.8%) | **449 MiB** |
+| prompt tokens | MTP decode | DFlash2 decode | MTP accepted | DFlash2 accepted |
+| --- | --- | --- | --- | --- |
+| 35 | 117.7 tok/s | 117.1 tok/s | 248/359 (69.1%) | 199/270 (73.7%) |
+| 61,657 | 103.8 tok/s | **108.1 tok/s** | 217/322 (67.4%) | 191/255 (74.9%) |
+| 85,267 | 99.5 tok/s | **114.2 tok/s** | 228/350 (65.1%) | 204/264 (77.3%) |
 
-+9.4% decode and ~630 MiB of VRAM freed (the freed memory goes to the expert cache).
+At 85k prompt tokens that is 31.6 s against 37.8 s for the same 512-token answer, and
+the drafter uses 449 MiB instead of 1,082 MiB, which the expert cache gets back.
+Level at short prompts, +4% at ~62k, +15% at ~85k: acceptance is what changes with
+depth (DFlash2 74–77%, MTP 65–69%).
 
 Requirements, in order:
 
