@@ -3,8 +3,10 @@
 #
 # -Strata points at the Strata checkout: the server (terminal\serve) ships with the
 # repository, not with the engine release archive.
+# -Config picks the template in configs\ (engine-256k.json = 256K); default: by -Drafter.
 param(
     [string]$Strata = $env:STRATA_HOME,
+    [string]$Config,
     [switch]$Detached,
     [int]$Port = 0,
     [int]$WaitSeconds = 600,
@@ -20,7 +22,11 @@ if (-not $Python) {
     $venvPython = Join-Path $root ".venv\Scripts\python.exe"
     if (Test-Path $venvPython) { $Python = $venvPython } else { $Python = "python" }
 }
-$template = if ($Drafter -eq "dflash2") { Join-Path $root "configs\engine-dflash2.json" } else { Join-Path $root "configs\engine.json" }
+# -Config picks the template under configs\ (engine-256k.json for the 256K MTP arm);
+# without it the drafter decides.
+if (-not $Config) { $Config = if ($Drafter -eq "dflash2") { "engine-dflash2.json" } else { "engine.json" } }
+$template = Join-Path $root "configs\$Config"
+if (-not (Test-Path $template)) { throw "no such config: $template" }
 $config = if ($Drafter -eq "dflash2") { Join-Path $root "configs\engine-dflash2.local.json" } else { Join-Path $root "configs\engine.local.json" }
 New-Item -ItemType Directory -Force (Join-Path $root "logs") | Out-Null
 

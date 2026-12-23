@@ -92,6 +92,20 @@ Set `STRATA_HOME` to skip `-Strata`. The scripts use `.venv\Scripts\python.exe` 
 interrupted downloads, and falls back to .NET when `curl.exe` cannot verify the TLS chain
 (a corporate proxy).
 
+## 256K context
+
+`configs/engine-256k.json` is the same arm with `--max-context 262144 --kv-grow` (the K/V takes
+VRAM only for the cells the requests reach, and the expert cache gives slots back as the context
+grows) and the engine `env` block of the long-context MTP arm. Same released engine, same drafter.
+
+```powershell
+powershell -File scripts\20-serve.ps1 -Strata C:\src\Strata -Config engine-256k.json -Detached
+```
+
+Measured on an RTX 5080 Laptop 16 GB / 63.4 GB RAM (one run): a 249,620-token prompt with three
+facts hidden at 3%, 50% and 97% was answered 3/3; prefill 1,709 tok/s, decode 92.3 tok/s,
+14.1 GB of VRAM at load.
+
 ## The flags that matter
 
 ```
