@@ -2,10 +2,11 @@
 models/
 packs/
 engine/
+engine-*/
 data/
 logs/
 .venv/
-configs/engine.local.json
+configs/engine*.local.json
 *.gguf
 *.tar.gz
 conversation-spill/
