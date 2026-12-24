@@ -2,15 +2,22 @@
 # Everything lands under this repository, so the layout matches the README.
 # Downloads go to <name>.part and are renamed when complete, so a rerun resumes.
 param(
-    [string]$EngineTag = "v0.2.26",
-    [string]$EngineFile = "strata-q4-lite-0.1.74-windows-x86_64-cuda-cuda13.tar.gz",
-    [string]$Quant = "UD-Q4_K_M"
+    [string]$EngineTag = "v0.2.37",
+    [string]$EngineFile = "strata-q4-lite-0.1.89-windows-x86_64-cuda-cuda13.tar.gz",
+    # replace an engine of another version; the old one is kept as engine-<its version>
+    [switch]$UpdateEngine,
+    [string]$Quant = "UD-Q4_K_M",
+    # which weights: see scripts\models.ps1 (unsloth = the base model, huihui-abliterated)
+    [string]$Model = "unsloth"
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$models = Join-Path $root "models\qwen4-35b-a3b-$Quant"
+. (Join-Path $PSScriptRoot "models.ps1")
+$m = Get-RecipeModel $Model $Quant
+$models = Join-Path $root "models\$($m.Dir)"
+$mtpDir = Join-Path $root "models\$($m.MtpDir)"
 $engine = Join-Path $root "engine"
-New-Item -ItemType Directory -Force $models, (Join-Path $models "mtp"), $engine | Out-Null
+New-Item -ItemType Directory -Force $models, $mtpDir, $engine | Out-Null
 
 # Prefer the Windows builds: Git's GNU tar reads "C:\..." as a remote host, and a curl
 # with its own CA bundle fails behind a TLS-inspecting proxy.
@@ -102,6 +109,23 @@ function Get-File($url, $out) {
 
 # 1. engine (extract into engine/)
 $exe = Join-Path $engine "strata.exe"
+$want = if ($EngineFile -match '-(\d+\.\d+\.\d+)-') { $Matches[1] } else { "" }
+$have = ""
+$buildJson = Join-Path $engine "BUILD.json"
+if (Test-Path $buildJson) { $have = [string](Get-Content $buildJson -Raw | ConvertFrom-Json).version }
+if ((Test-Path $exe) -and $want -and $have -ne $want) {
+    $haveName = if ($have) { $have } else { "unknown" }
+    if ($UpdateEngine) {
+        if (Get-Process strata -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) { throw "the engine is running: scripts\99-stop.ps1 first" }
+        $old = Join-Path $root "engine-$haveName"
+        if (Test-Path $old) { throw "$old already exists: move it away, then retry" }
+        Move-Item $engine $old
+        New-Item -ItemType Directory -Force $engine | Out-Null
+        "kept  engine $haveName as $old"
+    } else {
+        "note  engine\ is $haveName, this recipe now fetches $want: rerun with -UpdateEngine to replace it"
+    }
+}
 if (-not (Test-Path $exe)) {
     $archive = Join-Path $root $EngineFile
     Get-File "https://github.com/Niko1221/Strata/releases/download/$EngineTag/$EngineFile" $archive
@@ -115,15 +139,18 @@ if (-not (Test-Path $exe)) {
     }
     Remove-Item $archive -Force
 } else {
-    "have  strata.exe"
+    "have  strata.exe $have"
 }
 
 # 2. model shards
-$base = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main"
+$base = $m.Base
 Get-File "$base/$Quant/Qwen4-35B-A3B-$Quant-00001-of-00002.gguf" (Join-Path $models "Qwen4-35B-A3B-$Quant-00001-of-00002.gguf")
 Get-File "$base/$Quant/Qwen4-35B-A3B-$Quant-00002-of-00002.gguf" (Join-Path $models "Qwen4-35B-A3B-$Quant-00002-of-00002.gguf")
 
-# 3. MTP sidecar (Q8_0, ~1.9 GB): the README's measurements use this one
-Get-File "$base/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf" (Join-Path $models "mtp\mtp-Qwen4-35B-A3B-Q8_0.gguf")
+# 3. MTP sidecar (Q8_0, ~1.9 GB): the README's measurements use this one. It is published
+#    with the base model only, so every model shares the copy in the base model's folder.
+Get-File "$($m.MtpBase)/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf" (Join-Path $mtpDir "mtp-Qwen4-35B-A3B-Q8_0.gguf")
 
-"done. next: scripts\10-prepare.ps1 -Strata <path to the Strata checkout>"
+$next = "scripts\10-prepare.ps1 -Strata <path to the Strata checkout>"
+if ($Model -ne "unsloth") { $next += " -Model $Model" }
+"done. next: $next"

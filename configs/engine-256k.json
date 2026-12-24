@@ -2,13 +2,13 @@
   "exe": "<ROOT>\\engine\\strata.exe",
   "args": [
     "--pack",
-    "<ROOT>\\packs\\qwen4-35b-a3b-trunk40",
+    "<ROOT>\\packs\\<PACK>",
     "--native",
-    "<ROOT>\\models\\qwen4-35b-a3b-UD-Q4_K_M\\trunk40.gguf",
+    "<ROOT>\\models\\<MODEL>\\trunk40.gguf",
     "--native-dense-gguf",
-    "<ROOT>\\models\\qwen4-35b-a3b-UD-Q4_K_M\\trunk40.gguf",
+    "<ROOT>\\models\\<MODEL>\\trunk40.gguf",
     "--ple-gguf",
-    "<ROOT>\\models\\qwen4-35b-a3b-UD-Q4_K_M\\Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+    "<ROOT>\\models\\<MODEL>\\Qwen4-35B-A3B-<QUANT>-00002-of-00002.gguf",
     "--expert-profile",
     "<ROOT>\\data\\expert-profile-40x256.bin",
     "--expert-cache",
@@ -21,7 +21,7 @@
     "--kv-resident",
     "20480",
     "--mtp",
-    "<ROOT>\\models\\qwen4-35b-a3b-UD-Q4_K_M\\mtp\\rt",
+    "<ROOT>\\models\\<BASE_MODEL>\\mtp\\rt",
     "--spec",
     "4",
     "--spec-min-p",
@@ -41,15 +41,13 @@
     "--kv-grow"
   ],
   "cwd": "<ROOT>\\engine",
-  "tokenizer": "<ROOT>\\packs\\qwen4-35b-a3b-trunk40\\tokenizer",
-  "model_name": "qwen4-35b-a3b-unsloth-ud-q4_k_m",
+  "tokenizer": "<ROOT>\\packs\\<PACK>\\tokenizer",
+  "model_name": "<MODEL_NAME>",
   "log": "<ROOT>\\logs\\engine.log",
   "port": 8092,
   "gpu": 0,
   "host": "127.0.0.1",
-  "allowed_hosts": [
-    "host.docker.internal"
-  ],
+  "allowed_hosts": ["host.docker.internal", "host.docker.internal:8092", "host.docker.internal:8094"],
   "sampling": {
     "temperature": 0.7,
     "top_p": 0.8,
@@ -75,5 +73,5 @@
   },
   "repeat_stop_tokens": 256,
   "fit_max_tokens": true,
-  "notes": "256K arm: the 131K config plus --max-context 262144 and --kv-grow (the K/V takes VRAM only for the cells requests reach; the expert cache gives slots back as the context grows), with the env block of OffensiveLab/asteroid-llm's asteroid-engine-qwen4-mtp-0231-256k.json. Same released strata 0.1.74 engine and MTP drafter. Placeholders <ROOT> are replaced by 20-serve.ps1."
+  "notes": "256K arm: the 131K config plus --max-context 262144 and --kv-grow (the K/V takes VRAM only for the cells requests reach; the expert cache gives slots back as the context grows), with the env block of OffensiveLab/asteroid-llm's asteroid-engine-qwen4-mtp-0231-256k.json. Same released engine and MTP drafter. Placeholders (<ROOT>, <MODEL>, <PACK>, ...) are replaced by 20-serve.ps1."
 }

@@ -3,8 +3,8 @@
 A working recipe for `unsloth/Qwen4-35B-A3B-GGUF` UD-Q4_K_M on a single 16 GB NVIDIA
 card: the 40-layer trunk view, the `--compat-bf16` pack, and the flags that measured
 best here. Two drafters work: the shipped **MTP** layer (default, one release
-archive) and the **RadixArk Qwen4 DFlash2** drafter (opt-in, needs a source build, up to
-+15% decode at depth and ~630 MiB less VRAM in the A/B below).
+archive) and the **RadixArk Qwen4 DFlash2** drafter (opt-in, runs on the 0.1.89 release
+this recipe fetches, up to +15% decode at depth and ~630 MiB less VRAM in the A/B below).
 
 Measured on an RTX 5060 Ti 16 GB / 63.7 GB RAM / Windows, CUDA 13.4, with this
 recipe's benchmark: 512-token answers, non-thinking, temperature 0.7, unique prompts
@@ -31,11 +31,11 @@ and 20% acceptance.
 | --- | --- |
 | model | https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF (UD-Q4_K_M) |
 | MTP sidecar | https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/main/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf |
-| engine | https://github.com/Niko1221/Strata/releases/tag/v0.2.26 — `strata-q4-lite-0.1.74-windows-x86_64-cuda-cuda13.tar.gz` |
+| engine | https://github.com/Niko1221/Strata/releases/tag/v0.2.37 — `strata-q4-lite-0.1.89-windows-x86_64-cuda-cuda13.tar.gz` (the tables below were measured on 0.1.74 from v0.2.26 unless they say otherwise) |
 | tools | same repo, `terminal/tools/`: `qwen4_split_gguf.py`, `iq_pack.py`, `mtp_qwen4_rt.py` |
 | model card notes | https://unsloth.ai/docs/models/qwen4 |
 | DFlash2 drafter (opt-in) | https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2 — 790 MB safetensors + config.json |
-| DFlash2 engine | a **source build** of Strata (engine 0.1.78+) with `-DSTRATA_GEOMETRY=q4_lite`; see `scripts\15-build-engine-dflash2.ps1` |
+| DFlash2 engine | engine 0.1.78 or newer: the 0.1.89 release above, or a source build with `-DSTRATA_GEOMETRY=q4_lite` (`scripts\15-build-engine-dflash2.ps1`) |
 
 Rough disk: 35.2 GB of shards (23.7 + 11.5) + 1.9 GB MTP + 21.5 GB trunk view + 0.8 GB pack.
 
@@ -50,6 +50,9 @@ qwen4-strata/
   data/expert-profile-40x256.bin                       neutral profile
   models/dflash2-qwen4/qwen4-dflash2.q4_0.pack         written by 05-fetch-dflash2.ps1
   engine/strata.exe + DLLs                             extracted release, or the source build
+  engine-<version>/                                    a previous engine kept by 00-fetch.ps1 -UpdateEngine
+  models/huihui-qwen4-35b-a3b-abliterated-UD-Q4_K_M/   second model (-Model huihui-abliterated)
+  packs/huihui-qwen4-35b-a3b-abliterated-trunk40/      its pack
   configs/engine.json                                  this repo (MTP)
   configs/engine-dflash2.json                          this repo (DFlash2)
   scripts/bench.py                                     the measurement this README quotes
@@ -62,7 +65,7 @@ qwen4-strata/
 powershell -File scripts\00-fetch.ps1
 
 # 2. the Strata checkout: the preparation tools and the server live there, not in the release archive
-git clone --depth 1 --branch v0.2.26 https://github.com/Niko1221/Strata C:\src\Strata
+git clone --depth 1 --branch v0.2.37 https://github.com/Niko1221/Strata C:\src\Strata
 python -m venv .venv
 .venv\Scripts\python -m pip install -r C:\src\Strata\terminal\requirements.txt
 
@@ -79,12 +82,15 @@ Optional, the DFlash2 drafter (same layout, same pack, no `--mtp`):
 # 5. pack the Qwen4 DFlash2 drafter (downloads 790 MB once)
 powershell -File scripts\05-fetch-dflash2.ps1 -Strata C:\src\Strata
 
-# 6. replace the release engine with a DFlash2-capable source build (q4_lite geometry)
-powershell -File scripts\15-build-engine-dflash2.ps1 -Strata C:\src\Strata
-
-# 7. serve with the drafter on
+# 6. serve with the drafter on (262,144-token context, --kv-grow)
 powershell -File scripts\20-serve.ps1 -Strata C:\src\Strata -Drafter dflash2
 ```
+
+Coming from the 0.1.74 engine of an earlier version of this recipe: `scripts\00-fetch.ps1
+-UpdateEngine` installs 0.1.89 and keeps the old engine as `engine-0.1.74\`; use a v0.2.37
+checkout for `-Strata` (the server comes from it). The packs and the trunk view made with the
+v0.2.26 tools load unchanged. `scripts\15-build-engine-dflash2.ps1` (a source build, needs the
+CUDA toolkit) is no longer required.
 
 Set `STRATA_HOME` to skip `-Strata`. The scripts use `.venv\Scripts\python.exe` when it exists
 (`-Python` overrides): the tools need `numpy`, `regex` and `jinja2`, pinned in Strata's requirements. `20-serve.ps1 -Detached` waits for `/health`
@@ -92,19 +98,70 @@ Set `STRATA_HOME` to skip `-Strata`. The scripts use `.venv\Scripts\python.exe` 
 interrupted downloads, and falls back to .NET when `curl.exe` cannot verify the TLS chain
 (a corporate proxy).
 
-## 256K context
+## Models
 
-`configs/engine-256k.json` is the same arm with `--max-context 262144 --kv-grow` (the K/V takes
-VRAM only for the cells the requests reach, and the expert cache gives slots back as the context
-grows) and the engine `env` block of the long-context MTP arm. Same released engine, same drafter.
+The scripts take `-Model`; the list lives in `scripts\models.ps1`. Each model has its own
+folder under `models\` and its own pack, so several can sit side by side; the engine, the
+MTP sidecar, the expert profile and the DFlash2 pack are shared.
+
+| `-Model` | weights | launcher | served as |
+| --- | --- | --- | --- |
+| `unsloth` (default) | https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF (UD-Q4_K_M) | `scripts\20-serve.ps1` | `qwen4-35b-a3b-unsloth-ud-q4_k_m` |
+| `huihui-abliterated` | https://huggingface.co/huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF/tree/main/unsloth (UD-Q4_K_M) | `scripts\start-abliterated.ps1` | `huihui-qwen4-35b-a3b-abliterated-ud-q4_k_m` |
+
+The abliterated build has the same two-shard layout and sizes as unsloth's (23.7 + 11.5 GB),
+so it goes through the same steps:
 
 ```powershell
-powershell -File scripts\20-serve.ps1 -Strata C:\src\Strata -Config engine-256k.json -Detached
+powershell -File scripts\00-fetch.ps1 -Model huihui-abliterated
+powershell -File scripts\10-prepare.ps1 -Strata C:\src\Strata -Model huihui-abliterated
+powershell -File scripts\start-abliterated.ps1 -Strata C:\src\Strata -Detached
 ```
 
-Measured on an RTX 5080 Laptop 16 GB / 63.4 GB RAM (one run): a 249,620-token prompt with three
-facts hidden at 3%, 50% and 97% was answered 3/3; prefill 1,709 tok/s, decode 92.3 tok/s,
-14.1 GB of VRAM at load.
+`start-abliterated.ps1` is `20-serve.ps1 -Model huihui-abliterated`: it takes the same
+`-Config`, `-Drafter`, `-Detached`, `-Port` and `-Python`, and `-Prepare` runs the two steps
+above first. One engine runs at a time (same port, same GPU): `99-stop.ps1`, then the other
+launcher. Both drafters are the base model's.
+
+`scripts/bench.py` on an RTX 5080 Laptop 16 GB / 63.4 GB RAM (512-token answers, temperature
+0.7, one run per row; decode tok/s, then accepted drafts):
+
+| prompt tokens | abliterated, MTP, 0.1.74, 131K | abliterated, DFlash2, 0.1.89, 256K | base model, DFlash2, 0.1.89, 256K |
+| --- | --- | --- | --- |
+| 35 | 81.5 · 264/361 (73.1%) | 82.7 · 199/267 (74.5%) | 87.9 · 191/253 (75.5%) |
+| ~61.7k | 70.2 · 207/308 (67.2%) | 82.3 · 205/273 (75.1%) | 83.0 · 193/261 (73.9%) |
+| ~85.3k | 72.6 · 225/326 (69.0%) | 86.1 · 227/276 (82.2%) | 80.8 · 200/247 (81.0%) |
+| prefill at depth | 1,843-1,909 tok/s | 2,264-2,287 tok/s | 2,289-2,310 tok/s |
+| VRAM at load | 13.9 GB | 12.7 GB | 12.7 GB |
+
+Acceptance on the abliterated weights matches the base model's with either drafter, so the
+base model's drafters carry over. The MTP column and the DFlash2 columns differ in engine,
+drafter and context at once, so they are not an A/B of any one of them.
+
+## 256K context
+
+`--max-context 262144 --kv-grow`: the K/V takes VRAM only for the cells the requests reach, and
+the expert cache gives slots back as the context grows. `configs/engine-dflash2.json` (the
+DFlash2 arm) runs this way by default; `configs/engine-256k.json` is the MTP arm with the same
+two flags.
+
+```powershell
+powershell -File scripts\20-serve.ps1 -Strata C:\src\Strata -Drafter dflash2 -Detached           # DFlash2, 256K
+powershell -File scripts\20-serve.ps1 -Strata C:\src\Strata -Config engine-256k.json -Detached   # MTP, 256K
+```
+
+All three configs carry the engine `env` block, `repeat_stop_tokens`, `fit_max_tokens` and the
+`allowed_hosts` entries (`host.docker.internal`, with and without the 8092 / 8094 port) of the
+configs in OffensiveLab's `artex-llm` / `asteroid-llm`, whose default arm is this DFlash2
+256K one.
+
+Measured on an RTX 5080 Laptop 16 GB / 63.4 GB RAM (one run each): a 249,620-token prompt with
+three facts hidden at 3%, 50% and 97%, answered 3/3 both times.
+
+| arm | prefill | decode | VRAM at load |
+| --- | --- | --- | --- |
+| MTP, engine 0.1.74 | 1,709 tok/s | 92.3 tok/s | 14.1 GB |
+| DFlash2, engine 0.1.89 | 2,031 tok/s | 110.1 tok/s | 12.7 GB |
 
 ## The flags that matter
 
@@ -146,7 +203,9 @@ depth (DFlash2 74–77%, MTP 65–69%).
 
 Requirements, in order:
 
-1. **A source build.** The 0.1.74 release checks every DFlash2 pack against the
+1. **Engine 0.1.78 or newer.** The 0.1.89 release that `00-fetch.ps1` installs runs it
+   (checked here: it loads the pack and drafts at 74-82% acceptance); what follows is why the
+   older release could not, and how to build from source instead. The 0.1.74 release checks every DFlash2 pack against the
    Flash-Next draft geometry (hidden 2560, 32 heads, kv 8) and refuses this one
    (`dflash2: the pack's shape is not the Flash-Next drafter this engine was written
    for`). Current source reads the geometry from the pack and accepts 2048/6144/16/2,
@@ -263,9 +322,9 @@ measures 118–151 tok/s, so the live median of 172 is 15–30% above it, not 2�
   drops ~93% → ~90%). That is the trade for the ~64% decode gain.
 - **Depth is nearly free** with `k8v4` + `--kv-resident`: 102 → 97 tok/s between 512 and
   83k prompt tokens.
-- **The released engine cannot run the Qwen4 DFlash2 pack.** Its geometry check is
-  Flash-Next-only; use the source build from step 6. The tap support (`--draft-tap
-  block-input`) is already in current source, so no patches are needed.
+- **The 0.1.74 release cannot run the Qwen4 DFlash2 pack.** Its geometry check is
+  Flash-Next-only; the 0.1.89 release (`00-fetch.ps1 -UpdateEngine`) or a source build can.
+  The tap support (`--draft-tap block-input`) is in both, so no patches are needed.
 - **`ADAPT_FETCH` makes text run-to-run non-deterministic on ≤16 GiB cards**, with any
   drafter. The engine says so at start; `STRATA_ADAPT_FETCH=0` is the documented way
   off (it did not take effect via the config `env` block on 0.1.78; set it in the

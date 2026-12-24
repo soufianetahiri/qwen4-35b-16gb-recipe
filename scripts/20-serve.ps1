@@ -13,7 +13,10 @@ param(
     [string]$Python,
     # mtp (default, release engine) or dflash2 (faster, needs the source engine + the pack)
     [ValidateSet("mtp", "dflash2")]
-    [string]$Drafter = "mtp"
+    [string]$Drafter = "mtp",
+    # which weights: see scripts\models.ps1 (unsloth = the base model, huihui-abliterated)
+    [string]$Model = "unsloth",
+    [string]$Quant = "UD-Q4_K_M"
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -32,33 +35,44 @@ New-Item -ItemType Directory -Force (Join-Path $root "logs") | Out-Null
 
 if (-not $Strata) { throw "pass -Strata <path to the Strata checkout> (or set STRATA_HOME)" }
 $terminal = Join-Path $Strata "terminal"
-if (-not (Test-Path (Join-Path $terminal "serve\server.py"))) { throw "no serve\server.py under $terminal - is -Strata a Strata v0.2.26 checkout?" }
+if (-not (Test-Path (Join-Path $terminal "serve\server.py"))) { throw "no serve\server.py under $terminal - is -Strata a Strata v0.2.37 checkout?" }
 
 # Fill the absolute paths. The template's own separators are already JSON-escaped (\\),
 # so the root's must be too: one backslash becomes two. Written without a BOM.
-$json = (Get-Content $template -Raw).Replace("<ROOT>", $root.Replace('\', '\\'))
+# <MODEL>, <PACK> and <MODEL_NAME> select the weights (-Model); <BASE_MODEL> is the base
+# model's folder, where the shared MTP runtime lives.
+. (Join-Path $PSScriptRoot "models.ps1")
+$m = Get-RecipeModel $Model $Quant
+$baseDir = (Get-RecipeModel "unsloth" $Quant).Dir
+$json = (Get-Content $template -Raw).Replace("<ROOT>", $root.Replace('\', '\\')).
+    Replace("<MODEL_NAME>", $m.ModelName).Replace("<BASE_MODEL>", $baseDir).
+    Replace("<MODEL>", $m.Dir).Replace("<PACK>", $m.Pack).Replace("<QUANT>", $Quant)
 [IO.File]::WriteAllText($config, $json, (New-Object Text.UTF8Encoding($false)))
 $cfg = $json | ConvertFrom-Json
 if ($Port -le 0) { $Port = [int]$cfg.port }
 
 if (-not (Test-Path $cfg.exe)) { throw "missing engine: $($cfg.exe) - run scripts\00-fetch.ps1" }
+$modelArg = if ($Model -ne "unsloth") { " -Model $Model" } else { "" }
 $required = @("--pack", "--native", "--native-dense-gguf", "--ple-gguf", "--expert-profile")
 if ($Drafter -eq "mtp") { $required += "--mtp" }
 foreach ($a in $required) {
     $i = [array]::IndexOf($cfg.args, $a)
-    if ($i -ge 0 -and -not (Test-Path $cfg.args[$i + 1])) { throw "missing $a target: $($cfg.args[$i + 1]) - run scripts\00-fetch.ps1, then scripts\10-prepare.ps1" }
+    if ($i -ge 0 -and -not (Test-Path $cfg.args[$i + 1])) { throw "missing $a target: $($cfg.args[$i + 1]) - run scripts\00-fetch.ps1$modelArg, then scripts\10-prepare.ps1$modelArg" }
 }
 if ($Drafter -eq "dflash2") {
     $pack = $cfg.dflash2.pack
     if (-not $pack -or -not (Test-Path $pack)) { throw "missing DFlash2 pack: $pack - run scripts\05-fetch-dflash2.ps1 -Strata $Strata" }
     # The released engine validates the pack against the Flash-Next draft geometry and
     # refuses this one; a source build advertises --draft-tap.
+    # --help goes to stderr: under "Stop", PowerShell 5.1 would turn its first line into an error
+    $eap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
     $help = & $cfg.exe --help 2>&1 | Out-String
-    if ($help -notmatch "--draft-tap") { throw "this engine has no Qwen4 DFlash2 support (no --draft-tap in --help): run scripts\15-build-engine-dflash2.ps1 -Strata $Strata, then retry" }
+    $ErrorActionPreference = $eap
+    if ($help -notmatch "--draft-tap") { throw "this engine has no Qwen4 DFlash2 support (no --draft-tap in --help): run scripts\00-fetch.ps1 -UpdateEngine (release 0.1.89), then retry" }
 }
 $packDir = $cfg.args[[array]::IndexOf($cfg.args, "--pack") + 1]
-if (-not (Test-Path (Join-Path $packDir "native_experts.txt"))) { throw "the pack in $packDir is not finished (no native_experts.txt) - run scripts\10-prepare.ps1" }
-if (-not (Test-Path (Join-Path $cfg.tokenizer "vocab.json"))) { throw "missing tokenizer: $($cfg.tokenizer) - run scripts\10-prepare.ps1" }
+if (-not (Test-Path (Join-Path $packDir "native_experts.txt"))) { throw "the pack in $packDir is not finished (no native_experts.txt) - run scripts\10-prepare.ps1$modelArg" }
+if (-not (Test-Path (Join-Path $cfg.tokenizer "vocab.json"))) { throw "missing tokenizer: $($cfg.tokenizer) - run scripts\10-prepare.ps1$modelArg" }
 
 $serveArgs = @("-m", "serve.server", "--engine", "strata", "--config", $config, "--host", $cfg.host, "--port", "$Port")
 

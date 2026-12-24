@@ -6,14 +6,16 @@
 #
 # -Strata points at the Strata checkout (the tools and the server ship with the engine's
 # repository, not with the release archive). Clone:
-#   git clone --depth 1 --branch v0.2.26 https://github.com/Niko1221/Strata C:\src\Strata
+#   git clone --depth 1 --branch v0.2.37 https://github.com/Niko1221/Strata C:\src\Strata
 # -StrataTools (the checkout's terminal\tools) is still accepted.
 # -Python defaults to the recipe's .venv\Scripts\python.exe when it exists.
 param(
     [string]$Strata = $env:STRATA_HOME,
     [string]$StrataTools,
     [string]$Quant = "UD-Q4_K_M",
-    [string]$Python
+    [string]$Python,
+    # which weights: see scripts\models.ps1 (unsloth = the base model, huihui-abliterated)
+    [string]$Model = "unsloth"
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -22,22 +24,27 @@ if (-not $Python) {
     $venvPython = Join-Path $root ".venv\Scripts\python.exe"
     if (Test-Path $venvPython) { $Python = $venvPython } else { $Python = "python" }
 }
-$models = Join-Path $root "models\qwen4-35b-a3b-$Quant"
-$pack = Join-Path $root "packs\qwen4-35b-a3b-trunk40"
+. (Join-Path $PSScriptRoot "models.ps1")
+$m = Get-RecipeModel $Model $Quant
+$models = Join-Path $root "models\$($m.Dir)"
+$pack = Join-Path $root "packs\$($m.Pack)"
 $data = Join-Path $root "data"
 $trunk = Join-Path $models "trunk40.gguf"
 $shard1 = Join-Path $models "Qwen4-35B-A3B-$Quant-00001-of-00002.gguf"
 $shard2 = Join-Path $models "Qwen4-35B-A3B-$Quant-00002-of-00002.gguf"
-$mtp = Join-Path $models "mtp\mtp-Qwen4-35B-A3B-Q8_0.gguf"
+$mtpDir = Join-Path $root "models\$($m.MtpDir)"
+$mtp = Join-Path $mtpDir "mtp-Qwen4-35B-A3B-Q8_0.gguf"
 
 if (-not $StrataTools) {
     if (-not $Strata) { throw "pass -Strata <path to the Strata checkout> (or set STRATA_HOME)" }
     $StrataTools = Join-Path $Strata "terminal\tools"
 }
 foreach ($t in @("qwen4_split_gguf.py", "iq_pack.py", "mtp_qwen4_rt.py")) {
-    if (-not (Test-Path (Join-Path $StrataTools $t))) { throw "missing $t in $StrataTools - is that a Strata v0.2.26 checkout's terminal\tools?" }
+    if (-not (Test-Path (Join-Path $StrataTools $t))) { throw "missing $t in $StrataTools - is that a Strata v0.2.37 checkout's terminal\tools?" }
 }
-foreach ($p in @($shard1, $shard2, $mtp)) { if (-not (Test-Path $p)) { throw "missing $p - run scripts\00-fetch.ps1" } }
+$fetch = "scripts\00-fetch.ps1"
+if ($Model -ne "unsloth") { $fetch += " -Model $Model" }
+foreach ($p in @($shard1, $shard2, $mtp)) { if (-not (Test-Path $p)) { throw "missing $p - run $fetch" } }
 & $Python -c "import numpy, regex, jinja2"
 if ($LASTEXITCODE -ne 0) {
     throw "$Python is missing packages the Strata tools need. In $root run: python -m venv .venv ; .venv\Scripts\python -m pip install -r <Strata>\terminal\requirements.txt"
@@ -95,11 +102,13 @@ with open(sys.argv[1], "wb") as f:
     if ($LASTEXITCODE -ne 0) { throw "profile write failed" }
 }
 
-# 4. MTP runtime (dense.bin + experts.bin) from the Q8_0 sidecar
-$rt = Join-Path $models "mtp\rt"
+# 4. MTP runtime (dense.bin + experts.bin) from the Q8_0 sidecar (shared by every model)
+$rt = Join-Path $mtpDir "rt"
 if (-not (Test-Path (Join-Path $rt "experts.bin"))) {
     & $Python (Join-Path $StrataTools "mtp_qwen4_rt.py") --gguf $mtp --out $rt
     if ($LASTEXITCODE -ne 0) { throw "mtp_qwen4_rt failed" }
 }
 
-"ready. next: scripts\20-serve.ps1 -Strata <path to the Strata checkout>"
+$next = "scripts\20-serve.ps1 -Strata <path to the Strata checkout>"
+if ($Model -ne "unsloth") { $next += " -Model $Model" }
+"ready. next: $next"
